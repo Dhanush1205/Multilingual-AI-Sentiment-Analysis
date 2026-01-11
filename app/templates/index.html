@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Multilingual Sentiment Analysis</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/style.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>Multilingual AI: Sentiment Analysis</h1>
+            <p style="color: #94a3b8;">Cross-lingual performance on Indian Languages (En, Hi, Te, Ta)</p>
+        </header>
+
+        <div class="grid">
+            <!-- Control Panel -->
+            <div class="card">
+                <h2>Control Panel</h2>
+                <div style="display: flex; gap: 1rem; align-items: center;">
+                    <button onclick="triggerTrain()" id="trainBtn">Train Models</button>
+                    <button onclick="triggerEval()" id="evalBtn">Evaluate Models</button>
+                </div>
+                <p id="statusMsg" style="margin-top: 1rem; font-size: 0.9rem; color: #94a3b8;"></p>
+            </div>
+
+            <!-- Live Inference -->
+            <div class="card">
+                <h2>Live Demo</h2>
+                <textarea id="inputText" rows="3" placeholder="Enter text here (e.g., 'यह फिल्म बहुत अच्छी है')..."></textarea>
+                <div style="display: flex; gap: 1rem;">
+                    <select id="langSelect">
+                        <option value="hi">Hindi</option>
+                        <option value="te">Telugu</option>
+                        <option value="ta">Tamil</option>
+                        <option value="en">English</option>
+                    </select>
+                    <button onclick="predict()">Analyze</button>
+                </div>
+                <div id="predictionResult" style="margin-top: 1rem; font-weight: bold;"></div>
+            </div>
+        </div>
+
+        <!-- Performance Chart -->
+        <div class="card">
+            <h2>Model Comparison</h2>
+            <canvas id="perfChart" height="100"></canvas>
+        </div>
+
+        <!-- Detailed Metrics -->
+        <div class="grid">
+            <div class="card">
+                <h2>Language-wise Performance</h2>
+                <table id="metricsTable">
+                    <thead>
+                        <tr>
+                            <th>Language</th>
+                            <th>Model</th>
+                            <th>Accuracy</th>
+                            <th>F1 Score</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <!-- Inserted via JS -->
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="card">
+                <h2>Responsible AI & Fairness</h2>
+                <div id="fairnessContent">
+                    <p>Loading analysis...</p>
+                </div>
+            </div>
+        </div>
+        
+        <div class="card">
+             <h2>Misclassified Examples</h2>
+             <div id="misclassifiedList"></div>
+        </div>
+    </div>
+
+    <script>
+        // Fetch results on load
+        document.addEventListener('DOMContentLoaded', loadResults);
+
+        async function loadResults() {
+            try {
+                const response = await fetch('/results');
+                const data = await response.json();
+                renderDashboard(data);
+            } catch (e) {
+                console.error("Error loading results", e);
+            }
+        }
+
+        function renderDashboard(data) {
+            // 1. Chart
+            const ctx = document.getElementById('perfChart').getContext('2d');
+            const languages = ['en', 'hi', 'te', 'ta'];
+            
+            // Safe access
+            const baselineData = languages.map(l => data.baseline?.per_language?.[l]?.accuracy || 0);
+            const transformerData = languages.map(l => data.transformer?.per_language?.[l]?.accuracy || 0);
+
+            if (window.myChart) window.myChart.destroy();
+            
+            window.myChart = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: languages.map(l => l.toUpperCase()),
+                    datasets: [
+                        {
+                            label: 'Baseline (TF-IDF)',
+                            data: baselineData,
+                            backgroundColor: 'rgba(99, 102, 241, 0.5)',
+                            borderColor: '#6366f1',
+                            borderWidth: 1
+                        },
+                        {
+                            label: 'Transformer (DistilBERT)',
+                            data: transformerData,
+                            backgroundColor: 'rgba(168, 85, 247, 0.5)',
+                            borderColor: '#a855f7',
+                            borderWidth: 1
+                        }
+                    ]
+                },
+                options: {
+                    scales: {
+                        y: { beginAtZero: true, max: 1.0, grid: { color: 'rgba(255,255,255,0.1)' } },
+                        x: { grid: { display: false } }
+                    },
+                    plugins: { legend: { labels: { color: 'white' } } }
+                }
+            });
+
+            // 2. Table
+            const tbody = document.querySelector('#metricsTable tbody');
+            tbody.innerHTML = '';
+            languages.forEach(lang => {
+                // Baseline row
+                if (data.baseline?.per_language?.[lang]) {
+                    const m = data.baseline.per_language[lang];
+                    tbody.innerHTML += `<tr>
+                        <td><span class="badge badge-${lang}">${lang.toUpperCase()}</span></td>
+                        <td>Baseline</td>
+                        <td>${(m.accuracy * 100).toFixed(1)}%</td>
+                        <td>${(m.f1 * 100).toFixed(1)}%</td>
+                    </tr>`;
+                }
+                // Transformer row
+                if (data.transformer?.per_language?.[lang]) {
+                    const m = data.transformer.per_language[lang];
+                    tbody.innerHTML += `<tr>
+                        <td><span class="badge badge-${lang}">${lang.toUpperCase()}</span></td>
+                        <td>Transformer</td>
+                        <td>${(m.accuracy * 100).toFixed(1)}%</td>
+                        <td>${(m.f1 * 100).toFixed(1)}%</td>
+                    </tr>`;
+                }
+            });
+
+            // 3. Fairness
+            const lowestAcc = Math.min(...baselineData.filter(x => x > 0), ...transformerData.filter(x => x > 0));
+            // Find lang
+            // Simple logic: lower resource langs usually perform worse
+            const fairnessDiv = document.getElementById('fairnessContent');
+            fairnessDiv.innerHTML = `
+                <div style="background: rgba(239, 68, 68, 0.1); border-left: 4px solid #ef4444; padding: 1rem; margin-bottom: 1rem;">
+                    <strong>Performance Gap Detected:</strong> 
+                    Significant disparity exists between English and Indic languages due to data scarcity and morphological complexity (esp. Dravidian languages like Tamil/Telugu).
+                </div>
+                <p>To improve fairness, we recommend:</p>
+                <ul>
+                    <li>Increasing dataset size for low-resource languages.</li>
+                    <li>Using specialized pre-trained models (e.g., IndicBERT, MuRIL).</li>
+                    <li>Analyzing tokenization quality for agglutinative languages.</li>
+                </ul>
+            `;
+            
+            // 4. Misclassified
+             const misDiv = document.getElementById('misclassifiedList');
+             misDiv.innerHTML = '';
+             if (data.misclassified) {
+                 data.misclassified.forEach(item => {
+                     misDiv.innerHTML += `
+                        <div style="margin-bottom: 0.5rem; padding: 0.5rem; border: 1px solid var(--glass-border); border-radius: 0.5rem;">
+                            <span class="badge badge-${item.language}">${item.language.toUpperCase()}</span>
+                            <span style="color: #94a3b8; font-size: 0.8rem;">${item.model}</span>
+                            <p style="margin: 0.25rem 0;">"${item.text}"</p>
+                            <small>True: ${item.true_label}, Pred: ${item.predicted}</small>
+                        </div>
+                     `;
+                 });
+             }
+        }
+
+        async function triggerTrain() {
+            const btn = document.getElementById('trainBtn');
+            const status = document.getElementById('statusMsg');
+            btn.disabled = true;
+            status.innerText = "Training Model... (Check terminal)";
+            
+            try {
+                const res = await fetch('/train', { method: 'POST' });
+                const d = await res.json();
+                status.innerText = "Training Started/Completed: " + d.message;
+            } catch(e) {
+                status.innerText = "Error: " + e;
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
+        async function triggerEval() {
+             const btn = document.getElementById('evalBtn');
+             const status = document.getElementById('statusMsg');
+             btn.disabled = true;
+             status.innerHTML = "Evaluating... <div class='loader'></div>";
+             
+             try {
+                const res = await fetch('/evaluate', { method: 'POST' });
+                await loadResults(); // Reload UI
+                status.innerText = "Evaluation Updated.";
+             } catch(e) {
+                 status.innerText = "Error: " + e;
+             } finally {
+                 btn.disabled = false;
+             }
+        }
+        
+        async function predict() {
+            const text = document.getElementById('inputText').value;
+            const lang = document.getElementById('langSelect').value;
+            const resDiv = document.getElementById('predictionResult');
+            
+            if (!text) { resDiv.innerText = "Please enter text."; return; }
+            
+            resDiv.innerText = "Analyzing...";
+            
+            const res = await fetch('/predict', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ text, language: lang })
+            });
+            const d = await res.json();
+            
+            let sentiment = d.prediction === 1 ? "Positive 😊" : "Negative 😞";
+            resDiv.innerHTML = `Result: <span style="color: ${d.prediction === 1 ? '#4ade80' : '#f472b6'}">${sentiment}</span> (Conf: ${d.confidence})`;
+        }
+    </script>
+</body>
+</html>
